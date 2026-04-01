@@ -1,69 +1,92 @@
-# StoryKeeper Interview Scheduling MVP
+# StoryKeeper White Label Website
 
-Production-ready MVP for authors to publish interview availability and customers to book, reschedule, or cancel sessions.
+Production-ready B2B marketing site built on **Next.js 14 App Router**, **TypeScript**, **Tailwind CSS**, and **shadcn/ui**.
 
-## Stack
-- Next.js 14 (App Router) + TypeScript
-- Tailwind + shadcn/ui
-- Prisma + PostgreSQL
-- NextAuth (email magic link + Google optional)
-- Luxon for timezone-safe scheduling
-- Resend (or SMTP via nodemailer) for email
+## What is included
 
-## Setup
+- Multi-page website:
+  - `/` Home
+  - `/services`
+  - `/how-it-works`
+  - `/use-cases`
+  - `/contact`
+- Sticky header + mobile menu + conversion CTAs
+- SEO metadata and Open Graph support
+- `sitemap.xml` and `robots.txt` via App Router metadata routes
+- FAQ JSON-LD schema on the homepage
+- Reusable section/component architecture
+- Centralized copy and data in `src/data/site-content.ts`
+- Local asset download helper script
+
+## Tech stack
+
+- Next.js 14 (App Router)
+- TypeScript
+- Tailwind CSS
+- shadcn/ui components
+- lucide-react icons
+- next/image
+
+## Getting started
 
 ### 1) Install dependencies
+
 ```bash
 npm install
 ```
 
-### 2) Configure environment
-Create a `.env` file with:
-```
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/storykeeper
-NEXTAUTH_URL=http://localhost:3000
-NEXTAUTH_SECRET=replace-me
-EMAIL_FROM=StoryKeeper <no-reply@storykeeper.test>
-EMAIL_SERVER=smtp://user:pass@localhost:1025
-RESEND_API_KEY=
-GOOGLE_CLIENT_ID=
-GOOGLE_CLIENT_SECRET=
-JOBS_SECRET=replace-me
-```
+### 2) (Optional) download StoryKeeper assets locally
 
-### 3) Run migrations + seed
 ```bash
-npx prisma generate
-npx prisma migrate dev
-npm run prisma:seed
+node scripts/download-storykeeper-assets.mjs
 ```
 
-### 4) Start dev server
+Assets download into:
+
+```txt
+public/assets/storykeeper/
+```
+
+> If your environment blocks outbound network access, the site still works using remote image URLs configured in `src/data/site-content.ts`.
+
+### 3) Run development server
+
 ```bash
 npm run dev
 ```
 
-## Core flows
-- **Customer booking**: choose author → interview type + duration → pick slot → confirm.
-- **Author settings**: update weekly availability and add overrides.
-- **Admin dashboard**: filter appointments by author/date/status and open a booking.
+Open http://localhost:3000.
 
-## API Endpoints
-- `GET /api/authors`
-- `GET /api/authors/:id/interview-types`
-- `GET /api/authors/:id/slots?typeId=...&duration=...&from=...&to=...&tz=...`
-- `POST /api/appointments`
-- `POST /api/appointments/:id/reschedule`
-- `POST /api/appointments/:id/cancel`
-- `POST /api/admin/appointments/:id/edit`
-- `POST /api/jobs/send-reminders` (cron with `x-job-secret` header)
+### 4) Production build
 
-## Scheduling notes
-- Availability is stored in the author timezone and converted to UTC for storage and booking.
-- Slot generation respects weekly rules, overrides, buffers, minimum notice, and existing bookings.
-- Database-level exclusion constraint prevents double booking for pending/confirmed appointments.
-
-## Testing
 ```bash
-npm run test
+npm run build
+npm run start
+```
+
+## Content editing
+
+Update all primary copy, nav items, use cases, feature cards, and image references in:
+
+- `src/data/site-content.ts`
+
+## Project structure
+
+```txt
+app/
+  page.tsx
+  services/page.tsx
+  how-it-works/page.tsx
+  use-cases/page.tsx
+  contact/page.tsx
+  sitemap.ts
+  robots.ts
+src/
+  components/
+    layout/
+    sections/
+    shared/
+  data/site-content.ts
+scripts/
+  download-storykeeper-assets.mjs
 ```
