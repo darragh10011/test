@@ -1,69 +1,35 @@
-# StoryKeeper Interview Scheduling MVP
+# StoryKeeper White Label Marketing Site
 
-Production-ready MVP for authors to publish interview availability and customers to book, reschedule, or cancel sessions.
+Production-ready static marketing website focused on qualified partner demo requests.
 
-## Stack
-- Next.js 14 (App Router) + TypeScript
-- Tailwind + shadcn/ui
-- Prisma + PostgreSQL
-- NextAuth (email magic link + Google optional)
-- Luxon for timezone-safe scheduling
-- Resend (or SMTP via nodemailer) for email
+## File structure
 
-## Setup
+- `index.html`
+- `services.html`
+- `how-it-works.html`
+- `use-cases.html`
+- `contact.html`
+- `css/styles.css`
+- `js/main.js`
+- `js/contact-form.js`
+- `assets/` (logo + favicon placeholder paths)
 
-### 1) Install dependencies
+## Run locally
+
+No build tools required.
+
+1. Open `index.html` directly in a browser, or
+2. Serve the folder with a static server for best behavior:
+
 ```bash
-npm install
+python3 -m http.server 8080
 ```
 
-### 2) Configure environment
-Create a `.env` file with:
-```
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/storykeeper
-NEXTAUTH_URL=http://localhost:3000
-NEXTAUTH_SECRET=replace-me
-EMAIL_FROM=StoryKeeper <no-reply@storykeeper.test>
-EMAIL_SERVER=smtp://user:pass@localhost:1025
-RESEND_API_KEY=
-GOOGLE_CLIENT_ID=
-GOOGLE_CLIENT_SECRET=
-JOBS_SECRET=replace-me
-```
+Then open: `http://localhost:8080`
 
-### 3) Run migrations + seed
-```bash
-npx prisma generate
-npx prisma migrate dev
-npm run prisma:seed
-```
+## Notes
 
-### 4) Start dev server
-```bash
-npm run dev
-```
-
-## Core flows
-- **Customer booking**: choose author → interview type + duration → pick slot → confirm.
-- **Author settings**: update weekly availability and add overrides.
-- **Admin dashboard**: filter appointments by author/date/status and open a booking.
-
-## API Endpoints
-- `GET /api/authors`
-- `GET /api/authors/:id/interview-types`
-- `GET /api/authors/:id/slots?typeId=...&duration=...&from=...&to=...&tz=...`
-- `POST /api/appointments`
-- `POST /api/appointments/:id/reschedule`
-- `POST /api/appointments/:id/cancel`
-- `POST /api/admin/appointments/:id/edit`
-- `POST /api/jobs/send-reminders` (cron with `x-job-secret` header)
-
-## Scheduling notes
-- Availability is stored in the author timezone and converted to UTC for storage and booking.
-- Slot generation respects weekly rules, overrides, buffers, minimum notice, and existing bookings.
-- Database-level exclusion constraint prevents double booking for pending/confirmed appointments.
-
-## Testing
-```bash
-npm run test
-```
+- Fully responsive with mobile navigation.
+- Vanilla JS used only for mobile menu, FAQ accordion, and contact form validation.
+- Form currently runs client-side success state and is ready to wire to Formspree, Netlify Forms, or a custom endpoint.
+- Image URLs currently point to provided remote assets and can be swapped for local files in `assets/` later.
