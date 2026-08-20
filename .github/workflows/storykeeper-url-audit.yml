@@ -1,0 +1,173 @@
+name: StoryKeeper URL migration audit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/storykeeper-url-audit.yml"
+      - "storykeeper-url-audit/urls.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check requests beautifulsoup4
+      - name: Audit redirects and development destinations
+        shell: bash
+        run: |
+          python - <<'PY'
+          import csv, hashlib, json, re, time
+          from collections import Counter
+          from datetime import datetime, timezone
+          from pathlib import Path
+          from urllib.parse import urlparse, urlunparse
+          import requests
+          from bs4 import BeautifulSoup
+
+          LIVE = "storykeeper.com"
+          DEV = "5235827b02.nxcli.io"
+          ROOT = Path("storykeeper-url-audit")
+          URLS = [x.strip() for x in (ROOT / "urls.txt").read_text().splitlines() if x.strip()]
+          S = requests.Session()
+          S.headers.update({
+              "User-Agent": "Mozilla/5.0 (compatible; StoryKeeperMigrationAudit/1.0)",
+              "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          })
+          S.max_redirects = 12
+
+          def path(u):
+              p = re.sub(r"/{2,}", "/", urlparse(u).path or "/")
+              if p != "/" and not p.endswith("/"): p += "/"
+              return p
+
+          def dev_url(u):
+              p = urlparse(u)
+              return urlunparse(("https", DEV, path(u), "", p.query, ""))
+
+          def norm(s):
+              return re.sub(r"[^\w\s]", "", re.sub(r"\s+", " ", (s or "").lower())).strip()
+
+          def sim(a, b):
+              A, B = {w for w in norm(a).split() if len(w) > 2}, {w for w in norm(b).split() if len(w) > 2}
+              return round(len(A & B) / len(A | B), 4) if A | B else None
+
+          def parse_html(r):
+              out = dict(title="", h1="", canonical="", robots="", body_hash="", text_hash="", text="", words=0)
+              if not r.content: return out
+              out["body_hash"] = hashlib.sha256(r.content).hexdigest()
+              if "html" not in r.headers.get("Content-Type", "").lower() and not r.content.lstrip().startswith(b"<"):
+                  return out
+              soup = BeautifulSoup(r.content, "html.parser")
+              out["title"] = soup.title.get_text(" ", strip=True) if soup.title else ""
+              h = soup.find("h1"); out["h1"] = h.get_text(" ", strip=True) if h else ""
+              c = soup.find("link", rel=lambda x: x and "canonical" in x); out["canonical"] = c.get("href", "") if c else ""
+              m = soup.find("meta", attrs={"name": re.compile("^robots$", re.I)}); out["robots"] = m.get("content", "") if m else ""
+              for t in soup(["script", "style", "noscript", "svg", "template"]): t.decompose()
+              for n in ("nav", "header", "footer"):
+                  for t in soup.find_all(n): t.decompose()
+              text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True)).strip()
+              nt = norm(text)
+              out.update(text=text[:12000], text_hash=hashlib.sha256(nt.encode()).hexdigest(), words=len(nt.split()))
+              return out
+
+          def fetch(u):
+              started = time.perf_counter()
+              try:
+                  r = S.get(u, timeout=30, allow_redirects=True)
+                  chain = [{"url": h.url, "status": h.status_code, "location": h.headers.get("Location", "")} for h in r.history]
+                  chain.append({"url": r.url, "status": r.status_code, "location": r.headers.get("Location", "")})
+                  d = dict(requested=u, error="", initial=(r.history[0].status_code if r.history else r.status_code), final=r.status_code,
+                           final_url=r.url, redirects=len(r.history), chain=chain, elapsed_ms=round((time.perf_counter()-started)*1000),
+                           content_type=r.headers.get("Content-Type", ""))
+                  d.update(parse_html(r)); return d
+              except Exception as e:
+                  return dict(requested=u, error=f"{type(e).__name__}: {e}", initial=None, final=None, final_url="", redirects=0,
+                              chain=[], elapsed_ms=round((time.perf_counter()-started)*1000), content_type="", title="", h1="",
+                              canonical="", robots="", body_hash="", text_hash="", text="", words=0)
+
+          home = fetch(f"https://{DEV}/")
+          missing = fetch(f"https://{DEV}/__storykeeper_audit_missing_4f93c1b7__/")
+          rows = []
+          checked = datetime.now(timezone.utc).isoformat()
+
+          for i, old_url in enumerate(URLS, 1):
+              expected = dev_url(old_url)
+              print(f"[{i}/{len(URLS)}] {old_url}", flush=True)
+              old, dev = fetch(old_url), fetch(expected)
+
+              if old["error"]: live_status, live_reason = "ERROR", old["error"]
+              elif urlparse(old["final_url"]).netloc.lower() == DEV:
+                  exact = path(old["final_url"]) == path(expected)
+                  permanent = old["initial"] in (301, 308)
+                  live_status = "PASS" if exact and permanent else "REVIEW"
+                  live_reason = "Permanent redirect to exact development path." if live_status == "PASS" else f"Ends at {old['final_url']} with initial status {old['initial']}."
+              elif urlparse(old["final_url"]).netloc.lower() in (LIVE, "www." + LIVE):
+                  live_status, live_reason = "NOT LIVE", "Cross-domain redirect has not been activated; URL remains on storykeeper.com."
+              else:
+                  live_status, live_reason = "FAIL", f"Unexpected final host: {old['final_url']}"
+
+              ep, fp = path(expected), path(dev["final_url"]) if dev["final_url"] else ""
+              host = urlparse(dev["final_url"]).netloc.lower() if dev["final_url"] else ""
+              if dev["error"]: ds, dr = "FAIL", dev["error"]
+              elif dev["final"] is None or dev["final"] >= 400: ds, dr = "FAIL", f"Development URL returned {dev['final']}."
+              elif not (200 <= dev["final"] < 300): ds, dr = "REVIEW", f"Unexpected final status {dev['final']}."
+              elif host != DEV: ds, dr = "FAIL", f"Leaves development host and ends at {dev['final_url']}."
+              elif ep != "/" and fp == "/": ds, dr = "FAIL", "Non-homepage URL redirects to development homepage."
+              elif ep != "/" and dev["body_hash"] and dev["body_hash"] == home["body_hash"]: ds, dr = "FAIL", "Serves same HTML as development homepage (catch-all/soft 404)."
+              elif dev["body_hash"] and missing["body_hash"] and dev["body_hash"] == missing["body_hash"]: ds, dr = "FAIL", "Serves same response as known missing URL (soft 404)."
+              elif fp == ep: ds, dr = "PASS", "Exact development path resolves successfully."
+              elif max(sim(old["title"], dev["title"]) or 0, sim(old["h1"], dev["h1"]) or 0, sim(old["text"], dev["text"]) or 0) >= .55:
+                  ds, dr = "PASS", f"Redirects to renamed path {fp} with matching page identity."
+              else: ds, dr = "REVIEW", f"Ends at different path {fp}; page identity is not a clear match."
+
+              chain = lambda x: " → ".join(f"{h['status']} {h['url']}" for h in x)
+              rows.append({
+                  "row": i, "checked_at_utc": checked, "old_url": old_url, "expected_dev_url": expected,
+                  "live_redirect_status": live_status, "live_redirect_reason": live_reason,
+                  "old_initial_status": old["initial"], "old_final_status": old["final"], "old_redirect_count": old["redirects"],
+                  "old_final_url": old["final_url"], "old_chain": chain(old["chain"]), "old_error": old["error"],
+                  "old_title": old["title"], "old_h1": old["h1"], "old_canonical": old["canonical"], "old_robots": old["robots"],
+                  "dev_page_status": ds, "dev_page_reason": dr, "dev_initial_status": dev["initial"], "dev_final_status": dev["final"],
+                  "dev_redirect_count": dev["redirects"], "dev_final_url": dev["final_url"], "dev_chain": chain(dev["chain"]),
+                  "dev_error": dev["error"], "dev_title": dev["title"], "dev_h1": dev["h1"], "dev_canonical": dev["canonical"],
+                  "dev_robots": dev["robots"], "title_similarity": sim(old["title"], dev["title"]),
+                  "h1_similarity": sim(old["h1"], dev["h1"]), "body_word_similarity": sim(old["text"], dev["text"]),
+                  "dev_matches_homepage_body": bool(ep != "/" and dev["body_hash"] == home["body_hash"]),
+                  "dev_matches_missing_body": bool(dev["body_hash"] and dev["body_hash"] == missing["body_hash"]),
+                  "old_elapsed_ms": old["elapsed_ms"], "dev_elapsed_ms": dev["elapsed_ms"],
+              })
+
+          (ROOT / "results.json").write_text(json.dumps({"metadata": {"checked_at_utc": checked, "count": len(rows), "home_probe": home, "missing_probe": missing}, "results": rows}, indent=2), encoding="utf-8")
+          with (ROOT / "results.csv").open("w", newline="", encoding="utf-8") as f:
+              w = csv.DictWriter(f, fieldnames=rows[0].keys()); w.writeheader(); w.writerows(rows)
+          lc, dc = Counter(r["live_redirect_status"] for r in rows), Counter(r["dev_page_status"] for r in rows)
+          lines = ["# StoryKeeper URL migration audit", "", f"Checked: {checked}", f"URLs: {len(rows)}", "",
+                   f"Development: {dc['PASS']} PASS, {dc['REVIEW']} REVIEW, {dc['FAIL']} FAIL",
+                   f"Live redirects: {lc['PASS']} PASS, {lc['NOT LIVE']} NOT LIVE, {lc['REVIEW']} REVIEW, {lc['FAIL'] + lc['ERROR']} FAIL/ERROR",
+                   "", "## Development failures"]
+          lines += [f"- {r['old_url']} -> {r['expected_dev_url']}: {r['dev_page_reason']}" for r in rows if r["dev_page_status"] == "FAIL"] or ["- None"]
+          lines += ["", "## Development review items"]
+          lines += [f"- {r['old_url']} -> {r['dev_final_url']}: {r['dev_page_reason']}" for r in rows if r["dev_page_status"] == "REVIEW"] or ["- None"]
+          (ROOT / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print("\n".join(lines[:8]))
+          PY
+      - name: Upload audit results
+        uses: actions/upload-artifact@v4
+        with:
+          name: storykeeper-url-audit-results
+          path: |
+            storykeeper-url-audit/results.csv
+            storykeeper-url-audit/results.json
+            storykeeper-url-audit/summary.md
+          if-no-files-found: error
+          retention-days: 7
