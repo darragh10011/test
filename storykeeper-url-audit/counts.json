@@ -1,0 +1,12 @@
+{
+  "total": 78,
+  "live_redirect_status": {
+    "NOT LIVE": 78
+  },
+  "dev_page_status": {
+    "PASS": 75,
+    "FAIL": 1,
+    "REVIEW": 2
+  },
+  "exceptions": 10
+}
